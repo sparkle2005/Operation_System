@@ -20,8 +20,12 @@ uint64 sys_fork(void) { return fork(); }
 
 uint64 sys_wait(void) {
   uint64 p;
+  int flags;
+  
   if (argaddr(0, &p) < 0) return -1;
-  return wait(p);
+  if (argint(1, &flags) < 0) return -1;  // 获取 flags 参数
+  
+  return wait(p, flags);
 }
 
 uint64 sys_sbrk(void) {
@@ -80,4 +84,49 @@ uint64 sys_rename(void) {
   memmove(p->name, name, len);
   p->name[len] = '\0';
   return 0;
+}
+
+extern struct proc proc[NPROC];
+
+uint64 sys_yield(void) {
+    struct proc *p = myproc();
+    
+    if (p == 0) {
+        return -1;
+    }
+    
+    // 获取用户态PC值（ecall指令地址）
+    uint64 user_pc = p->trapframe->epc - 4;
+    
+    // 修正：使用正确的格式，不要重复添加0x
+    printf("Save the context of the process to the memory region from address %p to %p\n", 
+           &p->context, (char*)&p->context + sizeof(struct context));
+    
+    printf("Current running process pid is %d and user pc is %p\n", 
+           p->pid, (void*)user_pc);
+    
+    // 寻找下一个可运行进程
+    struct proc *next_proc = p;
+    
+    for (int i = 0; i < NPROC; i++) {
+        struct proc *candidate = &proc[i];
+        if (candidate != p && candidate->state == RUNNABLE) {
+            acquire(&candidate->lock);
+            if (candidate->state == RUNNABLE) {
+                next_proc = candidate;
+                release(&candidate->lock);
+                break;
+            }
+            release(&candidate->lock);
+        }
+    }
+    
+    uint64 next_user_pc = next_proc->trapframe->epc;
+    printf("Next runnable process pid is %d and user pc is %p\n",
+           next_proc->pid, (void*)next_user_pc);
+    
+    // 调用yield
+    yield();
+    
+    return 0;
 }
